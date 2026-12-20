@@ -1,0 +1,6 @@
+mcp==2.3.0
+pywin32==312
+comtypes==1.5.0
+pillow==13.0.0
+manifold3d==4.0.0
+numpy==2.5.5
