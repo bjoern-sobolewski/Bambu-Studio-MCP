@@ -630,11 +630,117 @@ def inspect_viewport(pid: StrictInt, expected_title: str) -> dict[str, Any]:
     return capture(pid, expected_title)
 
 
+def get_camera_snapshot(pid: StrictInt) -> dict[str, Any]:
+    """Get the live H2C view before opening Print plate. Inspect the image and retain snapshot_id."""
+    from . import submission
+
+    with exclusive_session():
+        return submission.camera(pid)
+
+
+def open_print_dialog(pid: StrictInt, plate: StrictInt = 1) -> dict[str, Any]:
+    """Check Device and open Print plate for one sliced H2C PLA plate. Never sends."""
+    from . import submission
+
+    with exclusive_session():
+        return submission.prepare(pid, plate)
+
+
+def read_print_dialog(pid: StrictInt) -> dict[str, Any]:
+    """Read the Send print job dialog, options, AMS mapping and warnings."""
+    from .print_dialog import PrintDialog
+
+    with exclusive_session():
+        return PrintDialog(pid).read()
+
+
+def select_printer(pid: StrictInt, printer: str) -> dict[str, Any]:
+    """Select Bambu H2C in the open print dialog and verify its name."""
+    from .print_dialog import PrintDialog
+
+    with exclusive_session():
+        return PrintDialog(pid).select(printer)
+
+
+def set_ams_mapping(pid: StrictInt, ams_mapping: dict[str, str]) -> dict[str, Any]:
+    """Map filament 1 to A2 in the print dialog and verify the displayed slot."""
+    from .print_dialog import PrintDialog
+
+    with exclusive_session():
+        return PrintDialog(pid).set_mapping(ams_mapping)
+
+
+def set_print_options(
+    pid: StrictInt, bed_leveling: StrictBool, flow_calibration: StrictBool, timelapse: StrictBool
+) -> dict[str, Any]:
+    """Set and verify Auto Bed Leveling, Flow Dynamics Calibration and Timelapse."""
+    from .print_dialog import PrintDialog
+
+    with exclusive_session():
+        return PrintDialog(pid).configure(
+            {
+                "bed_leveling": bed_leveling,
+                "flow_calibration": flow_calibration,
+                "timelapse": timelapse,
+            }
+        )
+
+
+def validate_print_job(
+    pid: StrictInt, reviewed_advisories: list[str] | None = None
+) -> dict[str, Any]:
+    """Check the current job. Only repeat exact maintenance/storage reminders explicitly reviewed by the user."""
+    from . import submission
+
+    with exclusive_session():
+        return submission.validate(pid, reviewed_advisories or [])
+
+
+def send_print_job(
+    pid: StrictInt,
+    revision: str,
+    snapshot_id: str,
+    plate_clear: StrictBool = False,
+    confirmed: StrictBool = False,
+) -> dict[str, Any]:
+    """Start one physical print only after visual review and user confirmation. Never retry an uncertain dispatch."""
+    from . import submission
+
+    with exclusive_session():
+        return submission.send(pid, revision, snapshot_id, plate_clear, confirmed)
+
+
+def verify_print_started(
+    pid: StrictInt, job_id: str, timeout_seconds: StrictInt = 10
+) -> dict[str, Any]:
+    """Check Device for the exact submitted MCP job name and active stop control. Never resends."""
+    from . import submission
+
+    with exclusive_session():
+        return submission.verify(pid, job_id, timeout_seconds)
+
+
+def cancel_print_job(pid: StrictInt, job_id: str, confirmed: StrictBool = False) -> dict[str, Any]:
+    """Stop only a matching active MCP job after explicit user confirmation. Check returned status."""
+    from . import submission
+
+    with exclusive_session():
+        return submission.cancel(pid, job_id, confirmed)
+
+
+def log_missing_feature(feature: str) -> dict[str, str]:
+    """Append one missing capability to the shared feature log. Omit secrets and temporary errors."""
+    from .feature_log import append_feature
+
+    return append_feature(projects_folder(), feature)
+
+
 def _register(*operations):
     return {operation.__name__: operation for operation in operations}
 
 
 READ_ONLY = _register(
+    read_print_dialog,
     studio_windows,
     list_dialogs,
     read_dialogs,
@@ -655,6 +761,14 @@ READ_ONLY = _register(
     read_job,
 )
 LOCAL_ACTIONS = _register(
+    log_missing_feature,
+    get_camera_snapshot,
+    open_print_dialog,
+    select_printer,
+    set_ams_mapping,
+    set_print_options,
+    validate_print_job,
+    verify_print_started,
     open_studio,
     select_workspace,
     select_process_mode,
@@ -693,7 +807,9 @@ WRITE_LOCAL = _register(
     acknowledge_warning,
     cancel_dialog,
 )
-PRINTER_ACTIONS = _register(assign_filament, set_slot_color, control_job)
+PRINTER_ACTIONS = _register(
+    assign_filament, set_slot_color, control_job, send_print_job, cancel_print_job
+)
 TOOLS = {
     name: observe_operation(operation, projects_folder, READ_ONLY)
     for group in (READ_ONLY, LOCAL_ACTIONS, WRITE_LOCAL, PRINTER_ACTIONS)

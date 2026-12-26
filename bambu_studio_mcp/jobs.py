@@ -14,6 +14,8 @@ _STATES = {
     "Printing": "printing",
     "Paused": "paused",
     "Preparing": "preparing",
+    "Finished": "finished",
+    "The task was canceled.": "canceled",
     "Print finished": "finished",
     "Print failed": "failed",
     "Offline": "offline",
@@ -39,6 +41,12 @@ class _Job:
 def _job_status(pid: int, hwnd: int, labels: list[str], buttons: dict[str, Any]) -> _Job:
     # The first text field can contain a user-chosen print name.
     status_fields = labels[1:]
+    status_fields = [
+        f"{value}%"
+        if value.isdecimal() and status_fields[index + 1 : index + 2] == ["%"]
+        else value
+        for index, value in enumerate(status_fields)
+    ]
     states = {_STATES[label] for label in status_fields if label in _STATES}
     other_labels = [label for label in labels if label not in {"N/A", "Layer: N/A"}]
     state = next(iter(states)) if len(states) == 1 else "unknown"
@@ -46,6 +54,8 @@ def _job_status(pid: int, hwnd: int, labels: list[str], buttons: dict[str, Any])
         state = "no_job_reported"
 
     status = {"pid": pid, "state": state}
+    if labels and labels[0] not in {"N/A", ""}:
+        status["job_name"] = labels[0]
     layers = {
         tuple(map(int, match.groups()))
         for label in status_fields
@@ -64,6 +74,8 @@ def _job_status(pid: int, hwnd: int, labels: list[str], buttons: dict[str, Any])
     identifiers = {match[1] for label in status_fields if (match := _JOB_ID.fullmatch(label))}
     # Repeated prints can share a name and progress, so a displayed ID is required.
     identity = next(iter(identifiers)) if len(identifiers) == 1 else None
+    if identity:
+        status["job_id"] = identity
     revision_fields = [hwnd, identity, status]
     status["revision"] = hashlib.sha256(
         json.dumps(revision_fields, sort_keys=True).encode()
@@ -120,13 +132,14 @@ def _read_pane(ui, automation, hwnd: int, pid: int) -> _Job:
         if element.CurrentProcessId != pid or element.CurrentIsOffscreen:
             continue
         label = element.CurrentName
-        if not label or len(label) > 160 or label == "Printing Progress":
+        if label == "Printing Progress" or len(label or "") > 160:
             continue
         if (
             element.CurrentControlType == ui.UIA_TextControlTypeId
             and element.CurrentClassName == "Static"
         ):
-            labels.append(label)
+            if label or not labels:
+                labels.append(label or "")
         elif element.CurrentControlType == ui.UIA_ButtonControlTypeId and label in action_labels:
             button_candidates.setdefault(label, []).append(element)
     buttons = {

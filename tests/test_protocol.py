@@ -7,6 +7,7 @@ import unittest
 import zipfile
 from pathlib import Path
 
+from bambu_studio_mcp import __version__
 from bambu_studio_mcp.operations import TOOLS
 from tests.test_objects import write_cube
 
@@ -20,6 +21,7 @@ CLIENT_INFO = {"name": "protocol-tests", "version": "1"}
 class ProtocolTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         projects = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.projects = projects
         write_cube(projects / "model.3mf")
         with zipfile.ZipFile(projects / "Fixture.3mf", "w") as archive:
             archive.writestr("[Content_Types].xml", "<Types/>")
@@ -71,6 +73,10 @@ class ProtocolTests(unittest.IsolatedAsyncioTestCase):
             "io.modelcontextprotocol/clientCapabilities": {},
         }
         discover = await self.request("server/discover", {"_meta": metadata})
+        self.assertEqual(
+            discover["_meta"]["io.modelcontextprotocol/serverInfo"]["version"], __version__
+        )
+        self.assertIn("log_missing_feature", discover["instructions"])
         self.assertIn(MODERN_VERSION, discover["supportedVersions"])
         self.assertIn("tools", discover["capabilities"])
         self.assertEqual(
@@ -88,6 +94,8 @@ class ProtocolTests(unittest.IsolatedAsyncioTestCase):
                 "capabilities": {},
             },
         )
+        self.assertEqual(initialize["serverInfo"]["version"], __version__)
+        self.assertIn("log_missing_feature", initialize["instructions"])
         self.assertEqual(initialize["protocolVersion"], LEGACY_VERSION)
         self.assertEqual(initialize["serverInfo"]["name"], "Bambu Studio MCP")
         self.assertIn("tools", initialize["capabilities"])
@@ -98,8 +106,38 @@ class ProtocolTests(unittest.IsolatedAsyncioTestCase):
         listed = await self.request("tools/list", params)
         tools = {tool["name"]: tool for tool in listed["tools"]}
         self.assertEqual(set(tools), set(TOOLS))
+        self.assertFalse(tools["log_missing_feature"]["annotations"]["readOnlyHint"])
+        log = self.projects / "Bambu-Studio-MCP-Feature-Log.md"
+        self.assertFalse(log.exists())
+        for feature in ["", "Test feature", "Test feature"]:
+            response = await self.request(
+                "tools/call",
+                {
+                    **params,
+                    "name": "log_missing_feature",
+                    "arguments": {"feature": feature},
+                },
+            )
+            if not feature:
+                self.assertTrue(response["isError"])
+                self.assertFalse(log.exists())
+            else:
+                self.assertEqual(response["structuredContent"]["file"], log.name)
+        contents = log.read_text(encoding="utf-8")
+        self.assertEqual(contents.count("# Bambu Studio MCP missing features"), 1)
+        self.assertEqual(contents.count("Test feature"), 2)
         self.assertTrue(
             {
+                "open_print_dialog",
+                "select_printer",
+                "read_print_dialog",
+                "set_ams_mapping",
+                "set_print_options",
+                "get_camera_snapshot",
+                "validate_print_job",
+                "send_print_job",
+                "verify_print_started",
+                "cancel_print_job",
                 "studio_windows",
                 "inspect_device",
                 "select_process_mode",
@@ -118,6 +156,20 @@ class ProtocolTests(unittest.IsolatedAsyncioTestCase):
                 "wait_for_event",
             }.issubset(tools)
         )
+        for name in ("send_print_job", "cancel_print_job"):
+            self.assertTrue(tools[name]["annotations"]["destructiveHint"])
+            self.assertTrue(tools[name]["annotations"]["openWorldHint"])
+            self.assertFalse(tools[name]["inputSchema"]["properties"]["confirmed"]["default"])
+        denied = await self.request(
+            "tools/call",
+            {
+                **params,
+                "name": "send_print_job",
+                "arguments": {"pid": 1, "revision": "invalid", "snapshot_id": "invalid"},
+            },
+        )
+        self.assertTrue(denied["isError"])
+        self.assertIn("Confirm the print", denied["content"][0]["text"])
         self.assertTrue(tools["read_project"]["annotations"]["readOnlyHint"])
         self.assertTrue(tools["inspect_objects"]["annotations"]["readOnlyHint"])
         self.assertFalse(tools["edit_objects"]["annotations"]["destructiveHint"])

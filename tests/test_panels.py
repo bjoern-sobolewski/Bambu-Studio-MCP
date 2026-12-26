@@ -4,7 +4,7 @@ from collections import defaultdict
 from unittest import TestCase
 from unittest.mock import Mock, patch
 
-from bambu_studio_mcp import panels
+from bambu_studio_mcp import layout, panels
 
 
 class PanelTests(TestCase):
@@ -40,6 +40,26 @@ class PanelTests(TestCase):
         ):
             panels.device_panel(12, "Project", "Hotends")
         self.tree._press.assert_called_once_with(25, 0.75)
+
+    def test_project_filaments_ignore_other_numbered_buttons_and_reject_duplicates(self):
+        tree = Mock(labels={"1": [4, 5], "2": [6]})
+        tree.label.side_effect = {"Project Filaments": 1, "Process": 2}.get
+        tree.siblings.return_value = [7]
+        with patch.object(layout, "gui") as gui:
+            gui.GetClassName.side_effect = lambda h: "wxWindow" if h == 7 else "Button"
+            gui.GetWindowText.return_value = " PLA Basic"
+            gui.GetWindowRect.side_effect = lambda h: (
+                0,
+                {1: 0, 2: 90, 4: 40, 5: 40, 6: 110}[h],
+                60,
+                20,
+            )
+            gui.IsChild.side_effect = lambda _, h: h != 5
+            self.assertEqual(layout.filaments(tree), {1: "PLA Basic"})
+            gui.IsChild.side_effect = None
+            gui.IsChild.return_value = True
+            with self.assertRaisesRegex(ValueError, "Duplicate"):
+                layout.filaments(tree)
 
     def test_hotend_labels_keep_physical_slot_numbers_in_two_rows(self):
         labels = [

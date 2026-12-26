@@ -7,6 +7,8 @@ import win32gui as gui
 from . import windows
 from .ams import _automation, _elements
 from .layout import PAGES
+from .windows import DEVICE_ROUTES as _ROUTES
+from .windows import device_view as _device_view
 
 
 def _target(pid, title):
@@ -64,28 +66,6 @@ def process_mode(pid, expected_title, mode):
             "Studio did not change process mode.",
         )
     return {"pid": pid, "mode": mode}
-
-
-_ROUTES = {"Filament": "ams_control_web", "Hotends": "hotend_rack"}
-
-
-def _device_view(tree):
-    tree.label("Printing Progress")
-    tree.label("Control")
-    matches = [
-        (route, host)
-        for route in _ROUTES.values()
-        for label, handles in tree.labels.items()
-        if label.endswith("#/device_page/" + route)
-        for handle in handles
-        for host in tree.labels["wxWebView"]
-        if gui.IsChild(host, handle)
-    ]
-    if not matches:
-        return None
-    route, view = windows.unique(matches, "Device status panel")
-    tree._check(view)
-    return route, view
 
 
 def _device_switch(tree, view):

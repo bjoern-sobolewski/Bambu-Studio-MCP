@@ -86,9 +86,18 @@ def _collect_slots(buttons, child_buttons) -> dict[str, _AmsSlot]:
     return slots
 
 
+def _filament_view(hwnd, process):
+    tree = windows.Controls(process)
+    selected = windows.device_view(tree)
+    if tree.root != hwnd or not selected or selected[0] != windows.DEVICE_ROUTES["Filament"]:
+        raise ValueError("Select Device > Status > Filament and wait for AMS slots.")
+    return selected[1]
+
+
 def _device_slots(ui, automation, hwnd: int, process: int) -> dict[str, _AmsSlot]:
-    root = automation.ElementFromHandle(hwnd)
-    if root.CurrentNativeWindowHandle != hwnd or root.CurrentProcessId != process:
+    view = _filament_view(hwnd, process)
+    root = automation.ElementFromHandle(view)
+    if root.CurrentNativeWindowHandle != view or root.CurrentProcessId != process:
         raise ValueError("The Studio window changed.")
     buttons_only = automation.CreatePropertyCondition(
         ui.UIA_ControlTypePropertyId, ui.UIA_ButtonControlTypeId
@@ -98,7 +107,10 @@ def _device_slots(ui, automation, hwnd: int, process: int) -> dict[str, _AmsSlot
     def children(button):
         return _elements(button.FindAll(ui.TreeScope_Children, buttons_only))
 
-    return _collect_slots(buttons, children)
+    slots = _collect_slots(buttons, children)
+    if _filament_view(hwnd, process) != view:
+        raise ValueError("The AMS view changed.")
+    return slots
 
 
 def read_slots(hwnd: int) -> dict[str, dict]:

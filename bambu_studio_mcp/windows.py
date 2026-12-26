@@ -158,3 +158,25 @@ def send(handle, message, first, second, *, timeout_ms=1200):
     return win32gui.SendMessageTimeout(
         handle, message, first, second, win32con.SMTO_ABORTIFHUNG, timeout_ms
     )
+
+
+DEVICE_ROUTES = {"Filament": "ams_control_web", "Hotends": "hotend_rack"}
+
+
+def device_view(tree):
+    tree.label("Printing Progress")
+    tree.label("Control")
+    matches = [
+        (route, host)
+        for route in DEVICE_ROUTES.values()
+        for label, handles in tree.labels.items()
+        if label.endswith("#/device_page/" + route)
+        for handle in handles
+        for host in tree.labels["wxWebView"]
+        if win32gui.IsChild(host, handle)
+    ]
+    if not matches:
+        return None
+    route, view = unique(matches, "Device status panel")
+    tree._check(view)
+    return route, view

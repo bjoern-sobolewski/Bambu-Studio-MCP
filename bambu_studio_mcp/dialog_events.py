@@ -9,6 +9,15 @@ from . import dialogs, windows
 
 # These operations intentionally interact with an existing modal or wait for it.
 _DIALOG_TOOLS = {
+    "open_print_dialog",
+    "select_printer",
+    "read_print_dialog",
+    "set_ams_mapping",
+    "set_print_options",
+    "validate_print_job",
+    "send_print_job",
+    "verify_print_started",
+    "cancel_print_job",
     "list_dialogs",
     "read_dialogs",
     "review_preset",

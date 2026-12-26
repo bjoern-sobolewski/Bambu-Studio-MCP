@@ -1,6 +1,7 @@
 import os
 import tempfile
 import unittest
+import zipfile
 from hashlib import sha256
 from pathlib import Path
 from unittest.mock import patch
@@ -145,6 +146,28 @@ class StudioSliceTests(unittest.TestCase):
         content = _SLICE.replace(b"layer_height = 0.2", b"layer_height = 0.3")
         (self.metadata / f".{_PID}.1.gcode").write_bytes(content)
         self.assertEqual(read_slice(_PID, 2)["settings"]["layer_height"], 0.3)
+
+    def test_presliced_3mf_checks_launch_and_content_despite_preserved_zip_time(self):
+        path = self.projects / "example.gcode.3mf"
+        with zipfile.ZipFile(path, "w") as archive:
+            for name in ("[Content_Types].xml", "_rels/.rels", "3D/3dmodel.model"):
+                archive.writestr(name, "<model/>")
+            archive.writestr("Metadata/plate_1.gcode", _SLICE)
+        (self.archive / "origin.txt").write_text(str(path), encoding="utf-8")
+        extracted = self.source.rename(self.metadata / "plate_1.gcode")
+        os.utime(extracted, (0, 0))
+        with (
+            patch.dict(os.environ, BAMBU_PROJECTS=str(self.projects)),
+            patch("bambu_studio_mcp.dialogs._launched_with", return_value=False) as launched,
+        ):
+            with self.assertRaisesRegex(ValueError, "Reopen"):
+                read_slice(_PID)
+            launched.return_value = True
+            self.assertEqual(read_slice(_PID)["sha256"], self.digest)
+            launched.assert_called_with(_PID, path)
+            extracted.write_bytes(_SLICE.replace(b"T0", b"T2"))
+            with self.assertRaisesRegex(ValueError, "differs"):
+                read_slice(_PID)
 
     def test_rejects_ambiguous_cache(self):
         (self.archive.parent / f"older#{_PID}#slice").mkdir()

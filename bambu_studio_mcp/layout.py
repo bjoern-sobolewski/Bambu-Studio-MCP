@@ -124,20 +124,29 @@ def process_label(tree: Controls) -> str:
 
 
 def filaments(tree: Controls) -> dict[int, str]:
+    heading = tree.label("Project Filaments")
+    sidebar = gui.GetParent(gui.GetParent(heading))
+    rows_top = gui.GetWindowRect(heading)[3]
+    rows_bottom = gui.GetWindowRect(tree.label("Process"))[1]
     slots = {}
     for number, handles in tree.labels.items():
         if not number.isdecimal() or not 1 <= int(number) <= 64:
             continue
         for button in handles:
-            if gui.GetClassName(button) != "Button":
+            if (
+                gui.GetClassName(button) != "Button"
+                or not gui.IsChild(sidebar, button)
+                or not rows_top <= gui.GetWindowRect(button)[1] < rows_bottom
+            ):
                 continue
             names = [
                 gui.GetWindowText(item).strip()
                 for item in tree.siblings(button)
                 if gui.GetClassName(item) == "wxWindow"
             ]
-            if len(names) == 1:
-                slots[int(number)] = names[0]
+            if int(number) in slots:
+                raise ValueError("Duplicate project filament number.")
+            slots[int(number)] = unique(names, "project filament name")
     return slots
 
 

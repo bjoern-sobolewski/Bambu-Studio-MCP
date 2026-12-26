@@ -2,7 +2,7 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from bambu_studio_mcp.ams import _collect_slots, _validate_window, open_editor
+from bambu_studio_mcp.ams import _collect_slots, _device_slots, _validate_window, open_editor
 from bambu_studio_mcp.materials import Dialog
 
 
@@ -91,6 +91,22 @@ class AmsSlotTests(unittest.TestCase):
     def test_conflicting_materials_are_rejected(self):
         with self.assertRaisesRegex(ValueError, "conflicting materials"):
             self.collect(button("A1 PLA"), button("A1 PETG", button("View filament")))
+
+    def test_only_reads_verified_filament_webview_and_rejects_switches(self):
+        automation = Mock()
+        host = automation.ElementFromHandle.return_value
+        host.CurrentNativeWindowHandle = 123
+        host.CurrentProcessId = 7
+        with (
+            patch("bambu_studio_mcp.ams.windows.Controls") as controls,
+            patch("bambu_studio_mcp.ams.windows.device_view") as view,
+            patch("bambu_studio_mcp.ams._collect_slots", return_value={"A2": button("A2")}),
+        ):
+            controls.return_value.root = 55
+            view.side_effect = [("ams_control_web", 123), ("hotend_rack", 128)]
+            with self.assertRaisesRegex(ValueError, "Filament"):
+                _device_slots(Mock(), automation, 55, 7)
+            automation.ElementFromHandle.assert_called_once_with(123)
 
     def test_requires_device_controls(self):
         with self.assertRaisesRegex(ValueError, "Device tab"):

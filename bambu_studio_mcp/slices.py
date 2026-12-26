@@ -9,6 +9,7 @@ import re
 import shutil
 import stat
 import tempfile
+import zipfile
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from typing import BinaryIO
@@ -110,11 +111,59 @@ def _process_start(pid: int) -> float:
         process.Close()
 
 
+def _cache_file(path):
+    handle = _open_checked_handle(path, directory=False)
+    try:
+        descriptor = msvcrt.open_osfhandle(handle, os.O_RDONLY | os.O_BINARY)
+    except BaseException:
+        _close_handle(handle)
+        raise
+    return os.fdopen(descriptor, "rb")
+
+
+def _verify_extracted_plate(pid, archive, name, source):
+    """Studio preserves ZIP modification times. Bind extracted G-code to the launched 3MF."""
+    from .dialogs import _launched_with
+    from .project import _archive_members, _check_archive_directory, _open_project
+
+    with _cache_file(archive / "origin.txt") as origin:
+        project = Path(origin.read(4096).decode("utf-8-sig"))
+    projects = Path(os.environ.get("BAMBU_PROJECTS", Path.home() / "BambuProjects"))
+    if (
+        ".." in project.parts
+        or not project.is_absolute()
+        or not project.is_relative_to(projects)
+        or not _launched_with(pid, project)
+    ):
+        raise ValueError("Reopen the saved sliced 3MF from the configured projects folder.")
+    with _open_project(project.parent, project.name) as stream:
+        _check_archive_directory(stream)
+        with zipfile.ZipFile(stream) as package:
+            member = _archive_members(package).get(f"metadata/{name}")
+            if not member or member.file_size != os.fstat(source.fileno()).st_size:
+                raise ValueError("Sliced plate does not match the launched 3MF.")
+            with package.open(member) as embedded:
+                if (
+                    hashlib.file_digest(embedded, "sha256").digest()
+                    != hashlib.file_digest(source, "sha256").digest()
+                ):
+                    raise ValueError("Extracted G-code differs from the launched 3MF.")
+            source.seek(0)
+
+
 @contextmanager
-def _open_slice(pid: int, plate: int):
+def _open_slice(pid: int, plate: int, *, print_root: int | None = None):
     if type(pid) is not int or pid <= 0 or type(plate) is not int or not 1 <= plate <= 999:
         raise ValueError("Provide a Studio PID and a positive plate number.")
-    hwnd = windows.find_studio(pid)
+
+    def current_window():
+        if print_root is None:
+            return windows.find_studio(pid)
+        if print_root not in windows.studio_windows() or windows.process_id(print_root) != pid:
+            raise ValueError("The print window changed.")
+        return print_root
+
+    hwnd = current_window()
     process_start = _process_start(pid)
     cache = Path(tempfile.gettempdir()) / "bamboo_model"
     with _locked_directory(cache) as root:
@@ -122,21 +171,27 @@ def _open_slice(pid: int, plate: int):
         if len(archives) != 1:
             raise ValueError("The Studio slice cache is missing or ambiguous for this process.")
         with _locked_directory(archives[0] / "Metadata") as metadata:
-            handle = _open_checked_handle(metadata / f".{pid}.{plate - 1}.gcode", directory=False)
-            try:
-                descriptor = msvcrt.open_osfhandle(handle, os.O_RDONLY | os.O_BINARY)
-            except BaseException:
-                _close_handle(handle)
-                raise
-            with os.fdopen(descriptor, "rb") as source:
-                info = os.fstat(descriptor)
-                if info.st_nlink != 1 or info.st_mtime < process_start:
+            path = metadata / f".{pid}.{plate - 1}.gcode"
+            if print_root is not None:
+                files = list(metadata.glob("*.gcode"))
+                if len(files) != 1 or files[0].name not in {path.name, f"plate_{plate}.gcode"}:
+                    raise ValueError("Printing requires one unambiguous sliced plate.")
+                path = files[0]
+            elif not path.exists():
+                path = metadata / f"plate_{plate}.gcode"
+            extracted = path.name == f"plate_{plate}.gcode"
+            with _cache_file(path) as source:
+                info = os.fstat(source.fileno())
+                timestamp = info.st_birthtime if extracted else info.st_mtime
+                if info.st_nlink != 1 or timestamp < process_start:
                     raise ValueError(
                         "The Studio slice cache is linked or predates the open process."
                     )
                 if not 0 < info.st_size <= _MAX_BYTES:
                     raise ValueError("The sliced G-code size is outside the supported range.")
-                if windows.find_studio(pid) != hwnd:
+                if extracted:
+                    _verify_extracted_plate(pid, archives[0], path.name, source)
+                if current_window() != hwnd:
                     raise ValueError("The Studio window changed.")
                 yield source
 
@@ -157,6 +212,8 @@ def _config_value(key: str, text: str):
     fields = [field.strip() for field in re.split("[,;]", text)]
     if not 1 <= len(fields) <= 32:
         return None
+    if key == "printer_model":
+        return text if text in {"Bambu Lab H2C", "Bambu Lab A2L"} else None
     if key == "filament_type":
         values = fields if all(field in _FILAMENT_TYPES for field in fields) else None
     elif key == "filament_colour":

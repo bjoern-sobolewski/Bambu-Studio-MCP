@@ -51,6 +51,15 @@ class JobStatusTests(unittest.TestCase):
         job = _job_status(_PID, _HWND, ["Job ID: spoof", "Printing"], {"Pause print": object()})
         self.assertEqual(job.status["confirmations"], {})
 
+    def test_windows_split_percentage_and_cancellation_label(self):
+        task = _job_status(_PID, _HWND, ["Cube", "17", "%", "Layer: 1/5"], {})
+        self.assertEqual(task.status["job_name"], "Cube")
+        self.assertEqual(task.status["progress_percent"], 17)
+        stopped = _job_status(
+            _PID, _HWND, ["N/A", "N/A", "N/A", "Layer: N/A", "The task was canceled."], {}
+        )
+        self.assertEqual(stopped.status["state"], "canceled")
+
     def test_revision_changes_with_job_or_progress(self):
         previous = _job_status(_PID, _HWND, _ACTIVE_LABELS, {}).status["revision"]
         for labels in (

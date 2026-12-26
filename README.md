@@ -42,8 +42,11 @@ Replace `1234` with the project PID. Each command returns one JSON object. Check
 | Check material | On Device, use `inspect_device`, `read_ams`, `read_slot`, `check_slot`, `assign_filament`, `set_slot_color` |
 | Review visible warnings | `inspect_viewport` captures the named Studio window. `inspect_preset_warning` shows the current preset prompt. `inspect_overhangs` locates horizontal downward faces above the bed. |
 | Slice | `slice_plate`, `wait_for_event`, `read_slice`, `export_slice` |
+| Start and stop an H2C print | [Print workflow](PRINTING.md) · `get_camera_snapshot`, `open_print_dialog`, `select_printer`, `read_print_dialog`, `set_ams_mapping`, `set_print_options`, `validate_print_job`, `send_print_job`, `verify_print_started`, `cancel_print_job` |
 
 Read the current revision before editing. Review changes with `preview=true` where available. Repeat with `preview=false` to apply them. Recheck the result after interruptions. File edits and Save As require a new output name. Open trusted files only.
+
+The server asks connected assistants to call `log_missing_feature` whenever a needed capability is missing. Each call appends a dated line to `Bambu-Studio-MCP-Feature-Log.md` in `BAMBU_PROJECTS`. Configure the same synced folder on each PC to share the log.
 
 ## Exact placements in saved projects
 
@@ -87,7 +90,8 @@ Use the PID and exact title from `studio_windows` for `select_process_mode` (`Gl
 - Create, duplicate, update and delete local filament presets with Studio closed. Account presets are read-only. `restart_for_filament` requires a confirmed file for every open project and stops on unsaved work.
 - `read_slot` and `check_slot` also work with read-only spools. AMS edits affect the selected printer. Check the physical spool first. Verify the AMS mapping in Studio's print dialog.
 - Slices are local. Export copies the verified Studio output unchanged. Raw commands and machine script changes are unsupported.
-- Job submission is pending. `read_job` inspects Device status. `control_job` requires a visible job ID, a supported control, a fresh revision and explicit confirmation. Live pause, resume and cancel remain untested.
+- H2C submission supports a single PLA filament on plate 1, right 0.4 mm nozzle, textured PEI and AMS A2. A live camera review, current validation revision and explicit confirmation are required. The MCP assigns a unique job name for verification and targeted cancellation. See [Print workflow](PRINTING.md) for limitations and recovery.
+- `read_job` inspects Device status. Legacy `control_job` requires a visible printer job ID, a supported control, a fresh revision and explicit confirmation. Its pause, resume and cancel actions remain untested on hardware. Use `cancel_print_job` for MCP submissions.
 
 ## Verify
 
